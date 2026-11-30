@@ -1,8 +1,17 @@
-# Horizon Europe Consortium Finder v3.2.0
+# Horizon Europe Consortium Finder v3.3
 
 Technical name `horizon-europe-consortium-finder` (before v3.0.0: `research-funding`).
 
 Consolidated Horizon Europe pipeline — single source of truth replacing both the old plugin (v1.3.0) and the standalone skill copies.
+
+## What changed in v3.3
+
+- **Works without network access.** The released plugin has all open and forthcoming calls and the CORDIS data built in, inside the two skills that use them. Before, both had to be downloaded during the run. That failed in many setups: Claude's "package managers only" setting allows `github.com` but not `raw.githubusercontent.com`, where the GitHub copy is served.
+- **Same CORDIS data for everyone.** The built-in copy is used first. Data is only downloaded when that copy is missing or more than 30 days old. Call search still uses the live EU portal when it can be reached.
+- **No verified data, no report.** `fetch_calls.py` and `analyse_cordis.py` write a `.source.json` file with the source, date and checksum of their result. The calls PDF, the CORDIS PDF and the HTML report can't be made without it, and they reject calls that aren't in the data (the calls PDF also rejects wrong deadlines). They show the data source and date, and warn about old data.
+- **No web search instead of data.** Every fallback to web search for calls and the CORDIS ranking is gone. If a core function can't run, the run stops.
+- **New `/selftest` command.** Runs both core functions on the built-in data without network. `/add-researcher` and `/update-profiles` start with the same test. It replaces `check_network.py`, which only tested network access and would now stop runs that can work.
+- **Weekly releases without old data.** A GitHub workflow builds the plugin from `main` and the current data, runs the self-tests and replaces the `release` branch. The last part of the version number is the build time, for example `3.3.202611301405`, so every data update counts as a new version.
 
 ## What changed in v3.2.0
 

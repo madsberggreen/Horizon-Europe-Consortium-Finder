@@ -4,7 +4,11 @@ components) is frozen in this script — identical on every run, per the canonic
 reference layout of 2026-04-15. Claude produces ONLY the content JSON.
 
 Usage:
-    python build_report.py content.json output.html
+    python build_report.py content.json output.html verified-calls.json cordis-analysis.json
+
+The last two are the unchanged output files of fetch_calls.py and analyse_cordis.py. The script stops
+if one is missing, or if a call in the Matched Calls tables or a pitch letter is not a verified call.
+It adds the data sources and dates to the report itself.
 
 content.json schema:
 {
@@ -36,6 +40,8 @@ import html
 import json
 import re
 import sys
+
+import provenance
 
 for _stream in (sys.stdout, sys.stderr):  # Windows consoles default to cp1252 and crash on EU text
     try:
@@ -185,6 +191,39 @@ def verify_links(html_text):
     return failures
 
 
+TOPIC = re.compile(r"\bHORIZON-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+\b")
+
+
+def unverified_calls(tabs, verified):
+    """Calls the report recommends (call tables and letters) that are not in the verified data."""
+    known = {c["identifier"] for c in verified}
+    used = set()
+    for block in tabs.get("calls", []):
+        if block["type"] == "table":
+            for row in block["rows"]:
+                used.update(TOPIC.findall(" ".join(str(cell) for cell in row)))
+    if not used:
+        return ["the Matched Calls tab has no table with call identifiers"]
+    for block in tabs.get("actions", []):
+        if block["type"] == "letter" and not block.get("insufficient_data"):
+            used.update(TOPIC.findall(block.get("body", ""))[:1])  # the call the letter is about
+    return sorted(used - known)
+
+
+def add_sources(data, infos):
+    """Show where the data comes from, and warn when it is old, at the top of both data tabs."""
+    for info, tab in zip(infos, ("calls", "partners")):
+        text = f"**Data source:** {provenance.source_line(info)}."
+        if info["kind"] == "calls":
+            text += " Check deadlines on the EU portal before you act on them."
+        else:
+            text += " Contains CORDIS data, © European Union."
+        warning = provenance.age_warning(info)
+        if warning:
+            text = f"**Warning:** {warning} " + text
+        data["tabs"].setdefault(tab, []).insert(0, {"type": "callout", "text": text})
+
+
 def build(data):
     tabs_nav, panes = [], []
     for i, (key, label) in enumerate(TAB_LABELS):
@@ -217,7 +256,18 @@ def build(data):
 
 
 def main():
+    if len(sys.argv) != 5:
+        sys.exit("Usage: python build_report.py content.json output.html verified-calls.json cordis-analysis.json")
     data = json.load(open(sys.argv[1], encoding="utf-8"))
+    try:
+        verified, calls_info = provenance.load(sys.argv[3], "calls")
+        _, cordis_info = provenance.load(sys.argv[4], "cordis")
+    except ValueError as e:
+        sys.exit(f"REPORT NOT WRITTEN. {e}")
+    unknown = unverified_calls(data["tabs"], verified)
+    if unknown:
+        sys.exit("REPORT NOT WRITTEN. Not in the verified calls:\n  - " + "\n  - ".join(unknown))
+    add_sources(data, (calls_info, cordis_info))
     out = build(data)
     failures = verify_links(out)
     if failures:

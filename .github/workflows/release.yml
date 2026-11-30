@@ -1,0 +1,50 @@
+# Publishes the plugin that users install: the code from `main` plus the current EU data.
+# Force-pushes one commit without history to the `release` branch, so only the current data is kept.
+# Runs after every weekly data mirror and whenever the plugin code on `main` changes.
+name: Release
+
+on:
+  workflow_run:
+    workflows: ["Data mirror"]
+    types: [completed]
+  push:
+    branches: [main]
+    paths: ["plugins/**", "tools/build_plugin.py", ".github/workflows/release.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/checkout@v4
+        with:
+          ref: data
+          path: mirror
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pandas
+      - name: Build and self-test
+        run: python tools/build_plugin.py --mirror mirror --out dist/plugin
+      - name: Publish to the release branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd dist/plugin
+          git init -q -b release
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -f
+          git commit -q -m "Plugin with data, $(date -u +%F)"
+          git push -q --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" release

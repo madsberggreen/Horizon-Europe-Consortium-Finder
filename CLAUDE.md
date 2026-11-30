@@ -15,8 +15,10 @@ Pluginet kommer fra `plugin-src/research-funding` i samme Cowork-projekt, men **
 ## Data — vigtigt
 
 - Forskerdata (CV'er, profiler, rapporter i `researchers/`) er personoplysninger og må aldrig commites. `.gitignore` blokerer `researchers/`, `themes/`, `cordis-data/` og PDF'er.
-- CORDIS-data hentes automatisk af `skills/cordis-analysis/scripts/download_cordis.py` fra https://cordis.europa.eu/data/ (ved første brug og når de er over 30 dage gamle). Læg aldrig CORDIS-filer i repositoriet.
-- Når version ændres, opdater både `plugins/research-funding/.claude-plugin/plugin.json` og `.claude-plugin/marketplace.json` samt ændringslisten i plugin-README'en.
+- Aktuelle kald og CORDIS-data (også publikationslisten, der bruges til "warm leads") er bygget ind i det udgivne plugin, så kernefunktionerne virker uden netværk. De ligger kun på grenene `data` og `release`, som overskrives ved hver opdatering. **Vi gemmer ikke gamle dataversioner, så læg aldrig datafiler på `main`.**
+- Kaldsøgning og CORDIS-analyse må aldrig erstattes af websøgning. Rapport-scripterne kræver de verificerede filer fra `fetch_calls.py` og `analyse_cordis.py`. `provenance.py` ligger i tre skills, fordi hver skill-mappe skal virke alene. Ret alle tre kopier samtidig.
+- Når version ændres, opdater `plugins/research-funding/.claude-plugin/plugin.json` og ændringslisten i plugin-README'en. `marketplace.json` har ikke noget versionsnummer. `tools/build_plugin.py` erstatter det sidste tal med byggetidspunktet.
+- Kollegerne installerer fra `release`-grenen, ikke fra `main`. Den bygges af `.github/workflows/release.yml` efter hver dataopdatering, og når plugin-koden på `main` ændres. Grenen skal findes, før `marketplace.json` peger på den.
 
 ## Arbejdsregler for dette projekt
 

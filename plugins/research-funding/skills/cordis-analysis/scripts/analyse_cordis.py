@@ -17,11 +17,20 @@ full detail goes to the JSON.
 """
 import argparse
 import json
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
-import pandas as pd
+import download_cordis
+import provenance
 
-import sys
+try:
+    import pandas as pd
+except ImportError:
+    print("FAIL cordis: the Python package 'pandas' is missing. Run: pip install pandas")
+    sys.exit(1)
+
 for _stream in (sys.stdout, sys.stderr):  # Windows consoles default to cp1252 and crash on EU text
     try:
         _stream.reconfigure(encoding="utf-8", errors="replace")
@@ -47,7 +56,32 @@ def read(data_dir, name):
                        on_bad_lines="skip", low_memory=False)
 
 
+def selftest():
+    """Prove that the analysis works here without any network: built-in data, real run."""
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "analysis.json"
+            download_cordis.install_built_in(Path(tmp) / "data")
+            run = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--data-dir", str(Path(tmp) / "data"),
+                                  "--out", str(out), "education"], capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace")
+            if run.returncode:
+                raise RuntimeError((run.stdout + run.stderr).strip()[-300:])
+            data, info = provenance.load(out, "cordis")
+            n = data["selection"]["projects_matched"]
+            if n < 50 or not data["publication_leads"]:
+                raise RuntimeError(f"incomplete data ({n} projects matched)")
+    except Exception as e:
+        print(f"FAIL cordis: {type(e).__name__}: {e}")
+        return 1
+    print(f"OK cordis: built-in data from {info['data_date']}, {n} projects analysed and "
+          f"{len(data['top_organisations'])} organisations ranked in a test run")
+    return 0
+
+
 def main():
+    if "--selftest" in sys.argv[1:]:
+        sys.exit(selftest())
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", required=True)
     ap.add_argument("--out", default="cordis_analysis.json")
@@ -56,6 +90,7 @@ def main():
     ap.add_argument("--top-orgs", type=int, default=12)
     ap.add_argument("keywords", nargs="*")
     args = ap.parse_args()
+    provenance.clear(args.out)
 
     proj = read(args.data_dir, "cordis-HORIZONprojects.csv")
     orgs = read(args.data_dir, "cordis-HORIZONorganizations.csv")
@@ -75,7 +110,7 @@ def main():
     sel_ids = set(sel["id"])
     if not len(sel):
         print("No matching projects — broaden keywords or drop the topic code.")
-        return
+        sys.exit(1)
 
     o = orgs[orgs["projectID"].isin(sel_ids)].copy()
     o["ecContribution"] = pd.to_numeric(o["ecContribution"], errors="coerce").fillna(0)
@@ -201,6 +236,9 @@ def main():
     }
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2, ensure_ascii=False)
+    info = download_cordis.read_stamp(args.data_dir)
+    provenance.stamp(args.out, "cordis", info.get("source", "unknown source"),
+                     str(download_cordis.data_date(args.data_dir) or "unknown"))
 
     # --- Compact console summary ---
     print(f"Projects matched: {n_proj}  (detail in {args.out})")

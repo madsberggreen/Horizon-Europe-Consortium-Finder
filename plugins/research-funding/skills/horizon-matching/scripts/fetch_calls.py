@@ -4,14 +4,17 @@
 Usage:
     python fetch_calls.py --out calls_verified.json "keyword one" "keyword two" ...
     python fetch_calls.py --details TOPIC-ID [TOPIC-ID ...]    # full topic text incl. Expected Outcome
+    python fetch_calls.py --selftest                           # test the built-in data, no network needed
 
 Prints a compact table (identifier | status | deadline | title) — summaries are
 stored in the JSON only, so the chat context is not flooded. Read summaries
 selectively for the calls you shortlist.
 
-If the EU servers are blocked (Claude's sandbox often only allows GitHub and package
-registries), both modes fall back to the repository's weekly GitHub mirror of all open
-and forthcoming topics, with the same fields and the full topic descriptions.
+Sources, in this order: the EU servers (live), the repository's weekly GitHub mirror, and the
+copy built into this skill (data/). The last one needs no network at all, so call search works
+in every Claude setup. The copies hold all open and forthcoming topics with full descriptions.
+
+Next to the output file the script writes <out>.source.json. The report scripts require it.
 """
 import argparse
 import datetime as dt
@@ -23,8 +26,14 @@ import re
 import sys
 import time
 import urllib.request
+from pathlib import Path
 
-import requests
+import provenance
+
+try:
+    import requests
+except ImportError:  # only the live search needs it; the mirror and the built-in data don't
+    requests = None
 
 for _stream in (sys.stdout, sys.stderr):  # Windows consoles default to cp1252 and crash on EU text
     try:
@@ -38,6 +47,8 @@ MIRROR_BASE = os.environ.get(  # override only for testing
     "RF_MIRROR_BASE", "https://raw.githubusercontent.com/madsberggreen/Horizon-Europe-Consortium-Finder/data/")
 MIRROR_URL = MIRROR_BASE + "calls/open-calls.json.gz"
 MIRROR_MANIFEST = MIRROR_BASE + "manifest.json"
+BUILT_IN = Path(__file__).resolve().parent.parent / "data"
+TIMEOUT = (8, 30)  # seconds to connect / to answer; a blocked network must fail fast
 # OPEN=31094502, FORTHCOMING=31094501, CLOSED=31094503 (never include)
 ALLOWED = {"31094502": "OPEN", "31094501": "FORTHCOMING"}
 HORIZON_EUROPE = "43108390"  # frameworkProgramme id of Horizon Europe
@@ -60,10 +71,12 @@ def first(m, *keys):
 
 
 def search(keyword, page):
+    if requests is None:
+        raise RuntimeError("the Python package 'requests' is not installed")
     files = {"query": ("blob", json.dumps(QUERY), "application/json"),
              "languages": ("blob", json.dumps(["en"]), "application/json")}
     params = {"apiKey": "SEDIA", "text": keyword, "pageSize": 50, "pageNumber": page}
-    resp = requests.post(API_URL, params=params, files=files, timeout=30)
+    resp = requests.post(API_URL, params=params, files=files, timeout=TIMEOUT)
     resp.raise_for_status()
     return resp.json().get("results", [])
 
@@ -122,21 +135,31 @@ def fetch(keywords):
 _mirror = None
 
 
+def download_mirror():
+    agent = {"User-Agent": "horizon-europe-consortium-finder-plugin"}
+    with urllib.request.urlopen(urllib.request.Request(MIRROR_MANIFEST, headers=agent), timeout=10) as r:
+        built = json.load(r)["built"]
+    with urllib.request.urlopen(urllib.request.Request(MIRROR_URL, headers=agent), timeout=30) as r:
+        topics = json.loads(gzip.decompress(r.read()).decode("utf-8"))
+    return topics, built, "weekly copy of the EU Funding & Tenders Portal (GitHub)"
+
+
+def load_built_in():
+    built = json.loads((BUILT_IN / "manifest.json").read_text(encoding="utf-8"))["built"]
+    topics = json.loads(gzip.decompress((BUILT_IN / "open-calls.json.gz").read_bytes()).decode("utf-8"))
+    return topics, built, "copy of the EU Funding & Tenders Portal built into the plugin"
+
+
 def load_mirror():
-    """All open/forthcoming topics from the GitHub mirror, plus the date it was built."""
+    """All open/forthcoming topics, the date of the copy and its name: the mirror, else the built-in copy."""
     global _mirror
     if _mirror is None:
-        req = urllib.request.Request(MIRROR_URL, headers={"User-Agent": "horizon-europe-consortium-finder-plugin"})
-        with urllib.request.urlopen(req, timeout=120) as r:
-            topics = json.loads(gzip.decompress(r.read()).decode("utf-8"))
-        built = "unknown"
         try:
-            req = urllib.request.Request(MIRROR_MANIFEST, headers={"User-Agent": "horizon-europe-consortium-finder-plugin"})
-            with urllib.request.urlopen(req, timeout=30) as r:
-                built = json.load(r).get("built", "unknown")
-        except Exception:
-            pass
-        _mirror = (topics, built)
+            _mirror = download_mirror()
+        except Exception as e:
+            print(f"GitHub mirror not reachable ({type(e).__name__}). Using the data built into the plugin.",
+                  file=sys.stderr)
+            _mirror = load_built_in()
     return _mirror
 
 
@@ -158,8 +181,10 @@ def words(text):
 
 def fetch_from_mirror(keywords):
     """Local keyword search over the mirror, shaped like the live results."""
-    topics, built = load_mirror()
+    topics, built, name = load_mirror()
     today = dt.date.today().isoformat()
+    if not any((t.get("deadlines") or [""])[-1] >= today for t in topics):
+        raise RuntimeError(f"the copy from {built} is too old: every deadline has passed. Update the plugin")
     all_calls = {}
     for keyword in keywords:
         kw = words(keyword)
@@ -193,30 +218,45 @@ def fetch_from_mirror(keywords):
                 "summary": t.get("description", "")[:500],
                 "matched_keyword": keyword,
             }
-    return list(all_calls.values()), built
+    return list(all_calls.values()), built, name
 
 
 def details(ids):
     """Print each topic's full description (scope and Expected Outcome), live or from the mirror."""
+    live = requests is not None
+    missing = []
     for ident in ids:
         text, source = "", ""
         try:
-            r = requests.get(TOPIC_URL.format(ident.lower()), timeout=30)
+            if not live:
+                raise RuntimeError("live portal not available")
+            try:
+                r = requests.get(TOPIC_URL.format(ident.lower()), timeout=TIMEOUT)
+            except requests.RequestException:
+                live = False  # blocked: don't wait for it again for every topic
+                raise
             r.raise_for_status()
             raw = r.json().get("TopicDetails", {}).get("description", "")
             text = re.sub(r"\n{3,}", "\n\n", re.sub(r"<[^>]+>", "\n", raw))
             source = "EU Funding & Tenders Portal"
         except Exception:
             try:
-                topics, built = load_mirror()
+                topics, built, name = load_mirror()
                 t = next((t for t in topics if t["identifier"].lower() == ident.lower()), None)
                 if t:
-                    text, source = t.get("description", ""), f"GitHub mirror built {built}"
+                    text, source = t.get("description", ""), f"{name}, {built}"
             except Exception as e:
                 source = f"not available ({e})"
         print(f"===== {ident}  [source: {source or 'not found'}]")
-        print(html.unescape(text).strip()[:12000] or "No description found for this identifier.")
+        text = html.unescape(text).strip()
+        if not text:
+            missing.append(ident)
+        print(text[:12000] or "No description found for this identifier.")
         print()
+    if missing:
+        print("ERROR: no topic text for " + ", ".join(missing) + ". Do not use these topics in a shortlist "
+              "and do not replace the text with web search.")
+        sys.exit(1)
 
 
 def parse_budget(raw, ident):
@@ -288,7 +328,26 @@ def cluster(ident):
     return "Other"
 
 
+def selftest():
+    """Prove that call search works here without any network: built-in data only."""
+    global _mirror
+    try:
+        _mirror = load_built_in()
+        topics, built, _ = _mirror
+        calls, _, _ = fetch_from_mirror(["education", "artificial intelligence", "climate"])
+        with_text = sum(1 for t in topics if "Expected Outcome" in t.get("description", ""))
+        if len(topics) < 50 or len(calls) < 5 or with_text < len(topics) * 0.5:
+            raise RuntimeError(f"incomplete data ({len(topics)} topics, {with_text} with text, {len(calls)} matches)")
+    except Exception as e:
+        print(f"FAIL calls: {type(e).__name__}: {e}")
+        return 1
+    print(f"OK calls: {len(topics)} built-in topics from {built}, {len(calls)} found in a test search")
+    return 0
+
+
 def main():
+    if "--selftest" in sys.argv[1:]:
+        sys.exit(selftest())
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="calls_verified.json")
     ap.add_argument("--details", action="store_true", help="Treat the arguments as topic IDs and print their full text")
@@ -299,15 +358,15 @@ def main():
         details(args.keywords)
         return
 
+    provenance.clear(args.out)
     calls, reached = fetch(args.keywords)
-    source = "EU Funding & Tenders API (live)"
+    source, data_date = "EU Funding & Tenders API (live)", dt.date.today().isoformat()
     if not reached:
-        print("The EU Funding & Tenders API is not reachable from here. Using the GitHub mirror ...", file=sys.stderr)
+        print("The EU Funding & Tenders API is not reachable from here. Using a copy ...", file=sys.stderr)
         try:
-            calls, built = fetch_from_mirror(args.keywords)
-            source = f"GitHub mirror of the EU Funding & Tenders API, built {built}"
+            calls, data_date, source = fetch_from_mirror(args.keywords)
         except Exception as e:
-            print(f"ERROR: the GitHub mirror is not reachable either ({e}). No verified calls available.")
+            print(f"ERROR: no verified calls available ({e}). Stop here. Do not search the web for calls.")
             sys.exit(1)
     for c in calls:
         c["budget"] = parse_budget(c.pop("budget_raw"), c["identifier"])
@@ -316,9 +375,10 @@ def main():
 
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(calls, f, indent=2, ensure_ascii=False)
+    provenance.stamp(args.out, "calls", source, data_date)
 
     print(f"Verified OPEN/FORTHCOMING Horizon Europe calls: {len(calls)}  (saved to {args.out})")
-    print(f"Source: {source}")
+    print(f"Source: {source}, data from {data_date}")
     print(f"{'IDENTIFIER':<50} {'STATUS':<12} {'DEADLINE':<11} TITLE")
     for c in calls:
         print(f"{c['identifier']:<50} {c['status_label']:<12} {c['deadline']:<11} {c['title'][:70]}")

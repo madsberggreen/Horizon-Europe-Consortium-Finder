@@ -3,7 +3,9 @@
 matches the Proposal Intelligence visual style (EU Blue header, purple accents).
 
 Usage:
-    python generate_cordis_pdf.py cordis_report.json output.pdf
+    python generate_cordis_pdf.py cordis_report.json output.pdf cordis-analysis.json
+
+cordis-analysis.json is the unchanged output of analyse_cordis.py. The script stops if it is missing.
 
 Input JSON schema (Claude produces this from analyse_cordis.py output + judgment):
 {
@@ -21,6 +23,8 @@ No emoji anywhere (Helvetica has no glyphs). Country codes as text (DK, DE...).
 import json
 import re
 import sys
+
+import provenance
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -186,7 +190,8 @@ def build(d, out_path):
 
     el.append(Spacer(1, 5 * mm))
     el.append(Paragraph(f"Research Funding Intelligence Pipeline · {esc(d.get('institution',''))} · "
-                        f"Generated {esc(d.get('generated',''))} · For internal use only", S["small"]))
+                        f"Generated {esc(d.get('generated',''))} · For internal use only"
+                        f"<br/>{esc(d['data_note'])}", S["small"]))
     doc.build(el)
 
 
@@ -203,5 +208,14 @@ if __name__ == "__main__":
     missing = [k for k in ("researcher", "institution", "gaps", "targets", "strategic_assessment") if not data.get(k)]
     if missing:
         sys.exit("Fill in these researcher-specific fields in the JSON before rendering: " + ", ".join(missing))
+    if len(sys.argv) != 4:
+        sys.exit("Usage: python generate_cordis_pdf.py cordis_report.json output.pdf cordis-analysis.json")
+    try:
+        analysis, info = provenance.load(sys.argv[3], "cordis")
+    except ValueError as e:
+        sys.exit(str(e))
+    note = (provenance.source_line(info) + f". {analysis['selection']['projects_matched']} projects analysed.",
+            "Contains CORDIS data, © European Union.", provenance.age_warning(info))
+    data["data_note"] = " ".join(x for x in note if x)
     build(data, sys.argv[2])
     verify(sys.argv[2])

@@ -34,28 +34,34 @@ extracted text
 
 ## Pipeline (this order is deliberate — PI runs AFTER matching so it anchors on real calls)
 
-**0. Network check** — before anything else, run `python "${CLAUDE_PLUGIN_ROOT}/scripts/check_network.py"` (the script sits in the plugin's top-level `scripts/` folder). It takes a few seconds.
-- **Exit 0 (READY):** continue. Act on any `WARNING:` lines (for example: ORCID blocked → build the profile from institutional pages and say so; missing packages → install them).
-- **Exit 2 (BLOCKED):** stop the whole run here — do not create folders or start the profile, because nothing after it can finish. Give the user the text between `----- USER MESSAGE -----` and `----- END USER MESSAGE -----`, translated into the user's language, with the steps as a numbered list and the domain names unchanged in a code block so they can be copied. Add nothing else.
-- If commands can't be run at all in this environment, tell the user the plugin needs code execution with network access, and give the same steps.
+**0. Self-test** — before anything else, run both core functions' self-tests. They use the data built into the plugin, need no network and take under a minute. If `${CLAUDE_PLUGIN_ROOT}` isn't set, use the folders where the skills are installed. Use `python3` if `python` doesn't exist.
 
-**0b. CORDIS data check** — then run `python "${CLAUDE_PLUGIN_ROOT}/skills/cordis-analysis/scripts/download_cordis.py" --data-dir "<workspace>/cordis-data"` (the script sits in the `cordis-analysis` skill's `scripts/` folder). It downloads the official CORDIS extracts on first use and refreshes them when older than 30 days, using the repository's GitHub mirror when cordis.europa.eu is blocked; otherwise it does nothing. Never ask the user to update CORDIS files by hand. If it exits 1, continue — step 5 falls back to web search.
+```bash
+python "${CLAUDE_PLUGIN_ROOT}/skills/horizon-matching/scripts/fetch_calls.py" --selftest
+python "${CLAUDE_PLUGIN_ROOT}/skills/cordis-analysis/scripts/analyse_cordis.py" --selftest
+```
+
+- **Both print `OK`:** continue.
+- **A `FAIL` says a Python package is missing:** install it, run the test again, and continue only on `OK`.
+- **Any other `FAIL`, or the scripts can't be found or run:** stop the whole run. Create no folders, profile or report. Tell the user in their language that the plugin doesn't work in this setup, quote the exact error, and ask them to send it to the person who shared the plugin. **Never replace call search or the CORDIS analysis with web search, the portal's web pages or your own knowledge, not even with a caveat.**
+
+**0b. CORDIS data** — then run `python "${CLAUDE_PLUGIN_ROOT}/skills/cordis-analysis/scripts/download_cordis.py" --data-dir "<workspace>/cordis-data"`. It unpacks the CORDIS data built into the plugin and only downloads when that copy is missing or more than 30 days old. Never ask the user to update CORDIS files by hand. If it exits 1, stop the run as described in step 0.
 
 **1. Folders** — create `researchers/[Name]/{inbox,profile,calls,cordis,intelligence,pitches,reports}/`; copy `researchers/_template/profil.md` in and set the name. If the workspace has no `researchers/_template/profil.md`, create it first from `templates/profil.md` in the `researcher-profiling` skill's folder. **Advanced mode:** save the research idea and every document block verbatim to `inbox/user-input-[YYYY-MM-DD].md` (header `# User input — [Name]` / `_Mode: Advanced | Received: [date]_`, then `## Research idea` and one `## Document: [file name]` section per document).
 
 **2. Profile** — run `researcher-profiling` in the request's mode (institution from the message, else ask; use the ORCID from the request when given). Mark auto-fetched data `_(auto-hentet [date])_`. Save `profile/[name]-profile.md` and fill `profil.md`.
 
-**3. Call-matching** — run `horizon-matching` with the profile. Outputs `calls/[name]-calls-[YYYY-MM-DD].{md,pdf}`.
+**3. Call-matching** — run `horizon-matching` with the profile. Outputs `calls/[name]-calls-[YYYY-MM-DD].{md,pdf}` and `calls/verified-calls-[YYYY-MM-DD].json` (with its `.source.json`).
 
 **4. Proposal Intelligence** — run `intelligence-report` anchored on the top 3–5 matched calls (the skill reads `calls/*.md` itself). It checks the theme cache first and reuses a landscape under 60 days old. Outputs `intelligence/[name]-intelligence-[YYYY-MM-DD].{json,md,pdf}`.
 
-**5. CORDIS** — run `cordis-analysis` **once for the dominant thematic cluster of the shortlist** (twice only if the top calls split across two unrelated themes — never more). It also checks the theme cache first. Outputs `cordis/[name]-cordis-[YYYY-MM-DD].{md,pdf}`.
+**5. CORDIS** — run `cordis-analysis` **once for the dominant thematic cluster of the shortlist** (twice only if the top calls split across two unrelated themes — never more). It also checks the theme cache first. Outputs `cordis/[name]-cordis-[YYYY-MM-DD].{md,pdf}` and `cordis/cordis-analysis-[YYYY-MM-DD].json` (with its `.source.json`).
 
 **6. Pitch letters** — run `wp-pitch` for each of the Top-3 CORDIS coordinator candidates against the best-matching call. Outputs in `pitches/`.
 
-**7. HTML report** — run `html-report`. Output `reports/[name]-briefing-[YYYY-MM-DD].html` (link verification is built into the renderer).
+**7. HTML report** — run `html-report`. Output `reports/[name]-briefing-[YYYY-MM-DD].html` (link verification is built into the renderer). The renderer refuses to write a report without the verified files from steps 3 and 5. If it stops, fix the cause by running the data script again; never edit those files, change the scripts or build the report another way.
 
-**8. Status message** in chat: mode used (Simple: "Based on publicly available data only"; Advanced: which documents were used), profile summary (title, institution, core areas, ORCID), N calls matched + top match with score, PI themes mapped, N partner institutions found, links to the HTML report and PDFs, and any items awaiting manual verification (e.g. institutional HEU project links).
+**8. Status message** in chat: mode used (Simple: "Based on publicly available data only"; Advanced: which documents were used), profile summary (title, institution, core areas, ORCID), N calls matched + top match with score, PI themes mapped, N partner institutions found, the source and date of the call and CORDIS data, links to the HTML report and PDFs, and any items awaiting manual verification (e.g. institutional HEU project links).
 
 ## Rules
 

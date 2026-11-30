@@ -36,7 +36,11 @@ All text fields support markdown links — every call ID, title, project acronym
 
 ```bash
 python "<skill-dir>/scripts/build_report.py" content.json \
-    "researchers/[Name]/reports/[name]-briefing-[YYYY-MM-DD].html"
+    "researchers/[Name]/reports/[name]-briefing-[YYYY-MM-DD].html" \
+    "researchers/[Name]/calls/verified-calls-[YYYY-MM-DD].json" \
+    "researchers/[Name]/cordis/cordis-analysis-[YYYY-MM-DD].json"
 ```
+
+The last two files are the unchanged output of `fetch_calls.py` and `analyse_cordis.py`. The script stops if one is missing or changed, or if a call in the Matched Calls tables or a pitch letter isn't verified. It adds the data sources, dates and any warning about old data itself. If it stops, run the data script again. Never write the HTML another way.
 
 Always today's date in the filename; never overwrite an existing report. The file is fully self-contained (works from OneDrive/SharePoint double-click).

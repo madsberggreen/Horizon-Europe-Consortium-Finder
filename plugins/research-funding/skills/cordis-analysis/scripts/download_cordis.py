@@ -1,24 +1,23 @@
 #!/usr/bin/env python3
-"""Download the official CORDIS Horizon Europe bulk files into the workspace.
+"""Put current CORDIS Horizon Europe data in the workspace.
 
-The CORDIS data is public (EU Open Data, cordis.europa.eu/data) and too large to
-ship inside the plugin, so every workspace fetches its own copy on first use and
-refreshes it when it gets old. CORDIS republishes the extracts roughly monthly.
+The released plugin has a compressed copy of the official extracts built in (data/ in this skill),
+refreshed weekly. It is used first: it needs no network, takes seconds and gives every user the
+same result. Only when that copy is missing or older than --max-age are newer data downloaded.
 
 Usage:
     python download_cordis.py --data-dir "<workspace>/cordis-data" [--max-age 30] [--force]
 
-If cordis.europa.eu is blocked (Claude's sandbox often only allows GitHub and package
-registries), the script falls back to the repository's weekly GitHub mirror of the same data.
+Order: fresh copy in the workspace, fresh built-in copy, cordis.europa.eu, the repository's weekly
+GitHub mirror, and finally the newest older copy there is (with a warning).
 
-Exit codes: 0 = data ready (fresh or just downloaded), 1 = both sources failed and no
-usable local copy exists. If a download fails but an older copy exists, the old copy
-is kept, a warning is printed and the exit code is 0.
+Exit codes: 0 = data ready, 1 = no data from any source.
 """
 import argparse
 import datetime as dt
 import gzip
 import json
+import lzma
 import os
 import shutil
 import sys
@@ -43,23 +42,61 @@ ZIPS = [
 REQUIRED = ["project.csv", "organization.csv", "topics.csv", "policyPriorities.csv",
             "projectDeliverables.csv", "projectPublications.csv"]
 STAMP = "SOURCE.txt"
+BUILT_IN = Path(__file__).resolve().parent.parent / "data"
 # Weekly copy of the same extracts (trimmed to the columns analyse_cordis.py reads), built by the
-# repository's GitHub Action. Claude's sandbox allows GitHub by default but often blocks cordis.europa.eu.
+# repository's GitHub Action. Claude's "package managers only" setting allows github.com but NOT
+# raw.githubusercontent.com, so this source is a bonus, never something to rely on.
 MIRROR_URL = os.environ.get(  # override only for testing
     "RF_MIRROR_BASE", "https://raw.githubusercontent.com/madsberggreen/Horizon-Europe-Consortium-Finder/data/")
 
 
-def downloaded_on(data_dir):
-    stamp = data_dir / STAMP
+def read_stamp(data_dir):
+    """The fields of SOURCE.txt: source, downloaded, data date."""
+    stamp = Path(data_dir) / STAMP
     if not stamp.exists():
+        return {}
+    pairs = (line.split(":", 1) for line in stamp.read_text(encoding="utf-8").splitlines() if ":" in line)
+    return {k.strip(): v.strip() for k, v in pairs}
+
+
+def as_date(text):
+    try:
+        return dt.date.fromisoformat(text or "")
+    except ValueError:
         return None
-    for line in stamp.read_text(encoding="utf-8").splitlines():
-        if line.startswith("downloaded:"):
-            try:
-                return dt.date.fromisoformat(line.split(":", 1)[1].strip())
-            except ValueError:
-                return None
-    return None
+
+
+def data_date(data_dir):
+    info = read_stamp(data_dir)
+    return as_date(info.get("data date")) or as_date(info.get("downloaded"))
+
+
+def built_in_date():
+    """Date of the copy built into the plugin, or None when it is missing or incomplete."""
+    try:
+        built = json.loads((BUILT_IN / "manifest.json").read_text(encoding="utf-8"))["built"]
+    except (OSError, ValueError, KeyError):
+        return None
+    return as_date(built) if all((BUILT_IN / f"{n}.xz").exists() for n in REQUIRED) else None
+
+
+def install(data_dir, write_files, source, date):
+    """Write all files to a temporary folder first, so a failure never leaves a mix of old and new."""
+    data_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=data_dir) as tmp:
+        write_files(Path(tmp))
+        for f in sorted(Path(tmp).glob("*.csv")):
+            os.replace(f, data_dir / f.name)
+    (data_dir / STAMP).write_text(f"source: {source}\ndownloaded: {dt.date.today().isoformat()}\n"
+                                  f"data date: {date}\n", encoding="utf-8")
+
+
+def install_built_in(data_dir):
+    def write_files(tmp):
+        for name in REQUIRED:
+            with lzma.open(BUILT_IN / f"{name}.xz") as src, open(tmp / name, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+    install(data_dir, write_files, "official CORDIS extracts built into the plugin", built_in_date())
 
 
 def has_required(data_dir):
@@ -70,6 +107,8 @@ def has_required(data_dir):
 
 
 def download_all(data_dir):
+    # A blocked network must fail in seconds, not after the long download timeout.
+    urllib.request.urlopen(urllib.request.Request(BASE_URL + ZIPS[0], method="HEAD"), timeout=10).close()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for name in ZIPS:
@@ -96,18 +135,16 @@ def fetch_url(url, timeout=300):
 
 
 def download_mirror(data_dir):
-    with fetch_url(MIRROR_URL + "manifest.json", timeout=60) as r:
-        built = json.load(r).get("built", "unknown")
-    data_dir.mkdir(parents=True, exist_ok=True)
-    for name in REQUIRED:
-        print(f"Downloading {name} from the GitHub mirror ...", flush=True)
-        with fetch_url(MIRROR_URL + f"cordis/{name}.gz") as r, gzip.open(r) as src, \
-                open(data_dir / name, "wb") as dst:
-            shutil.copyfileobj(src, dst)
-    (data_dir / STAMP).write_text(
-        f"source: {MIRROR_URL} (weekly mirror of the CORDIS extracts; cordis.europa.eu was not reachable)\n"
-        f"downloaded: {dt.date.today().isoformat()}\n"
-        f"data date: {built}\n", encoding="utf-8")
+    with fetch_url(MIRROR_URL + "manifest.json", timeout=10) as r:
+        built = json.load(r)["built"]
+
+    def write_files(tmp):
+        for name in REQUIRED:
+            print(f"Downloading {name} from the GitHub mirror ...", flush=True)
+            with fetch_url(MIRROR_URL + f"cordis/{name}.gz") as r, gzip.open(r) as src, \
+                    open(tmp / name, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+    install(data_dir, write_files, "weekly copy of the official CORDIS extracts (GitHub)", built)
     return built
 
 
@@ -119,14 +156,24 @@ def main():
     args = ap.parse_args()
     data_dir = Path(args.data_dir).expanduser().resolve()
 
-    when = downloaded_on(data_dir)
     present = has_required(data_dir)
-    if present and not args.force:
-        if when and (dt.date.today() - when).days <= args.max_age:
-            print(f"CORDIS data is fresh (downloaded {when}). Nothing to do.")
+    local, built_in = (data_date(data_dir) if present else None), built_in_date()
+
+    def fresh(date):
+        return date is not None and (dt.date.today() - date).days <= args.max_age
+
+    if not args.force:
+        if fresh(built_in) and (local is None or built_in > local):
+            try:
+                install_built_in(data_dir)
+                print(f"CORDIS data ready in {data_dir} (built into the plugin, data from {built_in}).")
+                return 0
+            except Exception as e:
+                print(f"WARNING: the built-in CORDIS data could not be read ({type(e).__name__}: {e}).")
+                built_in = None
+        if fresh(local):
+            print(f"CORDIS data is fresh (data from {local}). Nothing to do.")
             return 0
-        if when is None:
-            print("CORDIS data present but download date unknown — refreshing.")
 
     source = "cordis.europa.eu"
     try:
@@ -136,12 +183,20 @@ def main():
         try:
             source = f"GitHub mirror, data from {download_mirror(data_dir)}"
         except Exception as e2:
+            if built_in and (local is None or built_in > local):
+                try:
+                    install_built_in(data_dir)
+                    print(f"WARNING: no newer data could be downloaded. Using the copy built into the plugin, "
+                          f"data from {built_in}. Update the plugin to get current data.")
+                    return 0
+                except Exception as e3:
+                    print(f"WARNING: the built-in CORDIS data could not be read ({type(e3).__name__}: {e3}).")
             if present:
                 print(f"WARNING: refresh failed ({e2}). Using existing local copy"
-                      + (f" from {when}." if when else "."))
+                      + (f" from {local}." if local else "."))
                 return 0
-            print(f"ERROR: could not download CORDIS data from cordis.europa.eu ({e}) "
-                  f"or the GitHub mirror ({e2}).")
+            print(f"ERROR: no CORDIS data. cordis.europa.eu: {e}. GitHub mirror: {e2}. Built-in copy: missing "
+                  "or unreadable. Stop here. Do not replace the analysis with web search.")
             return 1
 
     if not has_required(data_dir):

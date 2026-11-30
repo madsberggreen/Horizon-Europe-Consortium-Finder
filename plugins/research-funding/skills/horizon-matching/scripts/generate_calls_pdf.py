@@ -3,7 +3,10 @@
 do not restyle per run.
 
 Usage:
-    python generate_calls_pdf.py scored_calls.json output.pdf
+    python generate_calls_pdf.py scored_calls.json output.pdf verified-calls.json
+
+verified-calls.json is the unchanged output of fetch_calls.py. The script stops if it is missing, or
+if a call or a deadline in scored_calls.json does not match it.
 
 Input JSON schema:
 {
@@ -24,6 +27,8 @@ Input JSON schema:
 import json
 import re
 import sys
+
+import provenance
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -172,7 +177,8 @@ def build(data, out_path):
 
     el.append(Spacer(1, 6 * mm))
     el.append(Paragraph(
-        f"Research Funding Intelligence Pipeline · {esc(data.get('institution',''))} · Generated {esc(data.get('generated',''))}",
+        f"Research Funding Intelligence Pipeline · {esc(data.get('institution',''))} · Generated {esc(data.get('generated',''))}"
+        f"<br/>{esc(data['data_note'])}",
         S["small"]))
     doc.build(el)
 
@@ -196,6 +202,16 @@ def verify(out_path, n_shortlist):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 4:
+        sys.exit("Usage: python generate_calls_pdf.py scored_calls.json output.pdf verified-calls.json")
     data = json.load(open(sys.argv[1], encoding="utf-8"))
+    try:
+        verified, info = provenance.load(sys.argv[3], "calls")
+    except ValueError as e:
+        sys.exit(str(e))
+    problems = provenance.check_calls(data.get("shortlist", []) + data.get("monitoring", []), verified)
+    if problems:
+        sys.exit("PDF NOT CREATED. These calls don't match the verified data:\n  - " + "\n  - ".join(problems))
+    data["data_note"] = " ".join(x for x in (provenance.source_line(info) + ".", provenance.age_warning(info)) if x)
     build(data, sys.argv[2])
     verify(sys.argv[2], len(data.get("shortlist", [])))

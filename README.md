@@ -47,26 +47,19 @@ A full run takes 15–30 minutes. The pitch letters are drafts: nothing is sent 
 
 If your organization restricts which marketplaces you may add, ask your Claude administrator to allow this repository or to add the plugin for everyone.
 
-## Before first use: let Claude reach the data
+## Before first use: run the self-test
 
-The plugin fetches open calls and EU project data from the internet while it works. If Claude's network access is turned off, the search stops. When you type `/start`, Claude checks this in a few seconds and tells you exactly what to change, so you won't lose a run to it.
+The plugin has the EU data it needs built in: all open and forthcoming Horizon Europe calls, and the CORDIS project data. Call search and the CORDIS analysis are designed to work without network access.
 
-To set it up in advance:
+1. Code execution must be on: **Settings** → **Capabilities** → **Code execution and file creation**. On Team and Enterprise accounts, an owner controls this.
+2. Type `/selftest` in a new chat. In Cowork the full command is `/horizon-europe-consortium-finder:selftest`.
+3. If every line says **OK**, the plugin works in your setup. If one says **FAIL**, don't use the plugin yet. Send the message to the person who shared it with you.
 
-1. In Claude, open **Settings** → **Capabilities**.
-2. Under **Code execution and file creation**, turn on network access (**Allow network egress**).
-3. Add these domains to the allowed list:
-   ```
-   raw.githubusercontent.com
-   api.tech.ec.europa.eu
-   ec.europa.eu
-   cordis.europa.eu
-   pub.orcid.org
-   ```
-   `raw.githubusercontent.com` alone is enough: it holds a weekly copy of the EU data. The others give live data and ORCID publication lists. If the added domains don't take effect, choose **All domains** instead.
-4. **Organisation accounts (Team or Enterprise):** only an owner or admin can change this, under **Organization settings** → **Capabilities**. Send them the list above.
+If a core function can't run, the plugin is told to stop instead of finding calls or partners with web search, and its report scripts refuse calls and analyses that don't come from the EU data. A report made by the plugin shows the source and date of its data. If those are missing, don't rely on it.
 
-Claude Code on your own computer usually has network access already.
+**Keep the plugin updated.** New data is published every week and reaches you when the plugin updates, so turn on **Sync automatically**. The report warns you when call data is more than 14 days old or CORDIS data more than 45 days old. Always check a deadline on the EU portal before you act on it.
+
+**Network access is optional.** It gives live call data and ORCID publication lists. The domains are `api.tech.ec.europa.eu`, `ec.europa.eu` and `pub.orcid.org`. The researcher profile, policy briefing and contact details use Claude's web search.
 
 ## Use
 
@@ -86,18 +79,25 @@ Everything is saved in the workspace:
 ```
 researchers/<Name>/   profile, calls, intelligence, cordis, pitches, reports
 themes/               shared cache of theme landscapes (reused for 60 days)
-cordis-data/          CORDIS bulk data, downloaded automatically
+cordis-data/          CORDIS data, unpacked from the plugin automatically
 ```
 
-## CORDIS data
+## EU data
 
-The partner analysis uses the official CORDIS Horizon Europe extracts (https://cordis.europa.eu/data/). You do not need to download them yourself: the pipeline checks `cordis-data/` every time it starts, downloads the data on first use (about 55 MB) and refreshes it when it is more than 30 days old. The download date is in `cordis-data/SOURCE.txt`.
+| Data | Source | Updated |
+|---|---|---|
+| Open and forthcoming calls | [EU Funding & Tenders Portal](https://ec.europa.eu/info/funding-tenders/opportunities/portal/) | Weekly. Live when Claude can reach the portal |
+| Projects, organisations, topics, deliverables and publications | [CORDIS Horizon Europe extracts](https://cordis.europa.eu/data/) | Weekly |
 
-The workspace needs internet access to `cordis.europa.eu`. Without it, the CORDIS step falls back to web search and says so in the report.
+The plugin unpacks the CORDIS data into `cordis-data/`. The source and date are in `cordis-data/SOURCE.txt`. It only downloads data if the built-in copy is more than 30 days old.
+
+**Source and changes.** Contains data from CORDIS and the EU Funding & Tenders Portal, © European Union. The [CORDIS Horizon Europe dataset](https://data.europa.eu/data/datasets/cordis-eu-research-projects-under-horizon-europe-2021-2027) is published under the European Commission reuse notice ([Decision 2011/833/EU](http://data.europa.eu/eli/dec/2011/833/oj)). Changes: only the columns and files the plugin uses are kept, call texts are converted to plain text and long ones shortened, and the files are compressed. The EU is not responsible for this plugin or its results.
+
+**How it is published.** `main` holds the code. The `release` branch holds the finished plugin with its data and is replaced at every update, so old data versions are not kept. The `data` branch holds the weekly copy and works the same way.
 
 ## Requirements
 
-Python 3 with `pandas` (CORDIS analysis), `requests` (call matching) and `reportlab` (PDFs). If one is missing, ask Claude to install it (`pip install pandas requests reportlab`).
+Python 3 with `pandas` (CORDIS analysis) and `reportlab` (PDFs). `requests` is optional and only used for live call search. If one is missing, ask Claude to install it (`pip install pandas reportlab`).
 
 ## Privacy
 

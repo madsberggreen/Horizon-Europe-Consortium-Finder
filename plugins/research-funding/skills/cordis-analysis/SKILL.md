@@ -16,12 +16,12 @@ python "<skill-dir>/scripts/theme_cache.py" --root "<workspace>/themes" \
     resolve "kw1" "kw2" ... --cluster HORIZON-CL6
 ```
 
-- **exit 0 (FRESH)** — `fetch --kind cordis --out "researchers/[Name]/cordis/[name]-cordis-[YYYY-MM-DD].md"`, then write the researcher-specific sections fresh (GEOGRAPHIC GAP ANALYSIS, WARM CONTACT LEADS, KEY CONTACTS, STRATEGIC ASSESSMENT; in the copied JSON: `researcher`, `institution`, `gaps`, `targets`, `strategic_assessment`). The cache never holds them: `store` removes them and any researcher name by itself and regenerate the PDF. Skip Step 1 entirely.
+- **exit 0 (FRESH)** — `fetch --kind cordis --out "researchers/[Name]/cordis/[name]-cordis-[YYYY-MM-DD].md"`, then write the researcher-specific sections fresh (GEOGRAPHIC GAP ANALYSIS, WARM CONTACT LEADS, KEY CONTACTS, STRATEGIC ASSESSMENT; in the copied JSON: `researcher`, `institution`, `gaps`, `targets`, `strategic_assessment`). The cache never holds them: `store` removes them and any researcher name by itself. Then run Step 1 anyway: it takes seconds, gives the fresh country numbers and creates the verified file that the PDF and the HTML report require. Then regenerate the PDF.
 - **exit 3 / exit 4** — run the full analysis below, then `store --slug <slug> --kind cordis` (both `.md` and the report JSON); register a new subtheme with `new` if there was no match. Pass `--researcher "[Name]"` to `store`. Write the theme sections (TYPICAL WINNER PROFILE, TOP COORDINATOR CANDIDATES, MATTHEW EFFECT, EU POLICY ALIGNMENT, WP OUTPUT PATTERNS) without naming the researcher, their institution or their projects, because the next researcher in the subtheme gets the same text. A theme is only reused when at least two of the query keywords, and 40% of them, match it.
 
 ## Step 1 — Run the data layer
 
-CORDIS bulk files live in `<workspace>/cordis-data/`. First make sure they exist and are current (downloads the official EU extracts, ~55 MB zipped, on first use and when older than 30 days; otherwise does nothing):
+CORDIS files live in `<workspace>/cordis-data/`. First make sure they exist and are current. The script unpacks the copy built into this skill, which needs no network, and only downloads when that copy is missing or more than 30 days old:
 
 ```bash
 python "<skill-dir>/scripts/download_cordis.py" --data-dir "<workspace>/cordis-data"
@@ -31,13 +31,16 @@ Then run:
 
 ```bash
 python "<skill-dir>/scripts/analyse_cordis.py" \
-    --data-dir "<workspace>/cordis-data" --out /tmp/cordis_analysis.json \
+    --data-dir "<workspace>/cordis-data" \
+    --out "researchers/[Name]/cordis/cordis-analysis-[YYYY-MM-DD].json" \
     --topic-code HORIZON-CL6 --country DK "keyword 1" "keyword 2"
 ```
 
 The script does all joins (projects, organisations, topics, policyPriorities, deliverables, publications) and computes per organisation: projects-in-topic, coordinator count, EC contribution in topic, total HEU projects (EU experience), relevance ratio, power-broker flag (≥100 projects); plus country distribution with under-representation flag, policy-flag percentages, deliverable-type patterns, and publication-based warm-lead candidates. It prints a compact summary; detail is in the JSON.
 
-If cordis.europa.eu is blocked, `download_cordis.py` uses the repository's weekly GitHub mirror of the same extracts by itself; the analysis is identical, so run it normally. Only if it exits 1 (both unreachable and no local copy) fall back to web search on cordis.europa.eu and prefix the output with: "⚠️ Based on web search — CORDIS bulk data could not be downloaded." In the status message, add the fix from `python "${CLAUDE_PLUGIN_ROOT}/scripts/check_network.py"` (the plugin's top-level `scripts/` folder, two levels above this skill's folder) (the text between its `USER MESSAGE` lines, in the user's language). In the status message, state the CORDIS source and data date from `cordis-data/SOURCE.txt`.
+The script also writes `<out>.source.json`. The PDF and HTML report scripts require both files unchanged. Never edit or create them yourself. In the status message, state the CORDIS source and data date from `cordis-data/SOURCE.txt`.
+
+**If either script fails or can't be run, stop.** Don't write a partner ranking. Never replace the analysis with web search or your own knowledge, not even with a caveat. Quote the error to the user. (Web search is only for the named contacts in Step 2.5. If the analysis finds no matching projects, broaden the keywords and run it again.)
 
 ## Step 2 — Interpret (the judgment steps)
 
@@ -57,7 +60,8 @@ From the script output plus targeted web searches:
 2. **PDF** — build the report JSON (schema at the top of the script; no emoji, country codes as text), then:
 
 ```bash
-python "<skill-dir>/scripts/generate_cordis_pdf.py" cordis_report.json "researchers/[Name]/cordis/[name]-cordis-[YYYY-MM-DD].pdf"
+python "<skill-dir>/scripts/generate_cordis_pdf.py" cordis_report.json "researchers/[Name]/cordis/[name]-cordis-[YYYY-MM-DD].pdf" \
+    "researchers/[Name]/cordis/cordis-analysis-[YYYY-MM-DD].json"
 ```
 
 The script owns the styling (matches the PI report) and verifies the file. The run is not complete until both files exist in the researcher's `cordis/` folder.
