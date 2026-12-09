@@ -1,0 +1,23 @@
+{
+  "name": "horizon-europe-consortium-finder",
+  "displayName": "Horizon Europe Consortium Finder",
+  "version": "3.3.202612090814",
+  "description": "Horizon Europe Consortium Finder. Identifies funding opportunities in Horizon Europe, matches them to researcher profiles, and generates Proposal Intelligence reports and consortium pitch materials.",
+  "author": {
+    "name": "Mads Lykke Berggreen (madsberggreen)",
+    "url": "https://github.com/madsberggreen"
+  },
+  "homepage": "https://github.com/madsberggreen/Horizon-Europe-Consortium-Finder",
+  "license": "MIT",
+  "keywords": [
+    "horizon europe",
+    "consortium",
+    "consortium finder",
+    "research funding",
+    "eu funding",
+    "cordis",
+    "grant",
+    "madsberggreen"
+  ],
+  "commands": "./commands"
+}

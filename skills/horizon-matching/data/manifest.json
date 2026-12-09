@@ -1,0 +1,12 @@
+{
+  "built": "2026-12-07",
+  "calls": 306,
+  "cordis_rows": {
+    "organization.csv": 151382,
+    "project.csv": 24419,
+    "topics.csv": 24419,
+    "policyPriorities.csv": 118956,
+    "projectDeliverables.csv": 65314,
+    "projectPublications.csv": 97082
+  }
+}
