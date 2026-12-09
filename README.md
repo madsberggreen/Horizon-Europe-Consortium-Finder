@@ -102,3 +102,9 @@ Python 3 with `pandas` (CORDIS analysis) and `reportlab` (PDFs). `requests` is o
 ## Privacy
 
 Researcher data (CVs, profiles, reports) stays in each user's own workspace and is never part of this repository.
+
+## License
+
+The code, instructions and documentation are released under the [MIT License](LICENSE), © 2026 Mads Lykke Berggreen.
+
+The EU data on the `data` and `release` branches is not covered by the MIT License. It stays under the European Commission's reuse terms; see [EU data](#eu-data).
