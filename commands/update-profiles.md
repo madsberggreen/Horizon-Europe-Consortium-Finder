@@ -1,0 +1,20 @@
+---
+description: Find new researcher folders in the workspace and run the full onboarding pipeline for each of them
+---
+
+# /update-profiles
+
+Run only when the user asks. Finds researcher folders that have not been processed yet and runs the onboarding pipeline for each. It does not touch researchers that already have a profile — no inbox processing, re-matching or report regeneration. Runs autonomously — no mid-run confirmations.
+
+## Phases
+
+**0. Self-test and CORDIS data** — do steps 0 and 0b of `/add-researcher`, with the same rules for stopping.
+
+**1. New researchers** — for each folder under `researchers/` (except `_template`) without a `profile/` folder: create the standard folder structure and run the `/add-researcher` pipeline from step 2 onward. If the researcher cannot be identified unambiguously, leave the template, note it in the status message, and skip to the next researcher.
+
+**Status message** in chat: new researchers processed (with report links), researchers skipped and why, and the CORDIS download date (from `cordis-data/SOURCE.txt`).
+
+## Rules
+
+- Never send emails or external messages without explicit approval.
+- Never modify an existing researcher's files.
